@@ -24,11 +24,13 @@ use rushdown::ast::WalkStatus;
 use rushdown::matches_extension_kind;
 use rushdown::matches_kind;
 use rushdown::parser;
+use rushdown::parser::parse_attributes;
 use rushdown::parser::parser_extension;
 use rushdown::parser::AnyBlockParser;
 use rushdown::parser::BlockParser;
 use rushdown::parser::NoParserOptions;
 use rushdown::parser::ParserExtension;
+use rushdown::parser::ParserOptions;
 use rushdown::renderer;
 use rushdown::renderer::html;
 use rushdown::renderer::html::renderer_extension;
@@ -45,6 +47,7 @@ use rushdown::text::Reader;
 use rushdown::util::indent_position;
 use rushdown::util::indent_width;
 use rushdown::util::is_blank;
+use rushdown::util::is_punct;
 use rushdown::util::AsciiWordSet;
 use rushdown::Result;
 
@@ -198,6 +201,15 @@ impl From<TermDefinition> for KindData {
 
 // Parser {{{
 
+/// Options for the definition list parser.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DefinitionListParserOptions {
+    /// Whether to parse custom attributes on definition terms.
+    pub attribute: bool,
+}
+
+impl ParserOptions for DefinitionListParserOptions {}
+
 #[derive(Debug, Default)]
 struct DefinitionListParser {}
 
@@ -304,12 +316,16 @@ impl From<DefinitionListParser> for AnyBlockParser {
     }
 }
 
-#[derive(Debug, Default)]
-struct TermDefinitionParser {}
+#[derive(Debug)]
+struct TermDefinitionParser {
+    parse_attributes: bool,
+}
 
 impl TermDefinitionParser {
-    fn new() -> Self {
-        Self {}
+    fn new(options: parser::Options, config: DefinitionListParserOptions) -> Self {
+        Self {
+            parse_attributes: config.attribute || options.attributes,
+        }
     }
 }
 
@@ -347,6 +363,9 @@ impl BlockParser for TermDefinitionParser {
                 let term_ref = arena.new_node(Term::new());
                 as_type_data_mut!(arena, term_ref, Block)
                     .append_source_line(line.trim_right_space(reader.source()));
+                if self.parse_attributes {
+                    parse_last_line_attributes(arena, term_ref, reader);
+                }
                 parent_ref.append_child(arena, term_ref);
             }
             para_ref.remove(arena);
@@ -395,6 +414,56 @@ impl BlockParser for TermDefinitionParser {
 impl From<TermDefinitionParser> for AnyBlockParser {
     fn from(p: TermDefinitionParser) -> Self {
         AnyBlockParser::Extension(Box::new(p))
+    }
+}
+
+fn parse_last_line_attributes(arena: &mut Arena, node_ref: NodeRef, reader: &text::BasicReader) {
+    let Some(last_line) = as_type_data!(arena, node_ref, Block)
+        .source()
+        .last()
+        .copied()
+    else {
+        return;
+    };
+    let block = [last_line];
+    let mut lreader = text::BlockReader::with_decoder(reader.source(), &block, reader.decoder());
+
+    loop {
+        let c = lreader.peek_byte();
+        if c == text::EOS || c == b'\n' {
+            break;
+        }
+        if c == b'\\' {
+            lreader.advance(1);
+            if is_punct(lreader.peek_byte()) {
+                lreader.advance(1);
+            }
+            continue;
+        }
+        if c == b'{' {
+            let (saved_line, start) = lreader.position();
+            if let Some(attrs) = parse_attributes(&mut lreader) {
+                let is_blank = match lreader.peek_line_bytes() {
+                    Some((line, _)) => is_blank(&line),
+                    None => true,
+                };
+                if is_blank {
+                    arena[node_ref].attributes_mut().extend(attrs);
+                    let block = as_type_data_mut!(arena, node_ref, Block);
+                    let last_index = block.source().len() - 1;
+                    let last_line = block.source()[last_index];
+                    block.replace_source_line(
+                        last_index,
+                        last_line
+                            .with_stop(start.start())
+                            .trim_right_space(reader.source()),
+                    );
+                    return;
+                }
+            }
+            lreader.set_position(saved_line, start);
+        }
+        lreader.advance(1);
     }
 }
 
@@ -574,10 +643,12 @@ pub fn is_in_tight_list(arena: &ast::Arena, node_ref: ast::NodeRef) -> bool {
 // Extension {{{
 
 /// Returns a parser extension that parses definition lists.
-pub fn definition_list_parser_extension() -> impl ParserExtension {
-    parser_extension(|p| {
+pub fn definition_list_parser_extension(
+    options: DefinitionListParserOptions,
+) -> impl ParserExtension {
+    parser_extension(move |p| {
         p.add_block_parser(DefinitionListParser::new, NoParserOptions, 101);
-        p.add_block_parser(TermDefinitionParser::new, NoParserOptions, 102);
+        p.add_block_parser(TermDefinitionParser::new, options, 102);
     })
 }
 

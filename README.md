@@ -40,13 +40,14 @@ use rushdown::{
     Result,
 };
 use rushdown_definition_list::{
-    definition_list_html_renderer_extension, definition_list_parser_extension, 
+    definition_list_html_renderer_extension, definition_list_parser_extension,
+    DefinitionListParserOptions,
 };
 
 let markdown_to_html = new_markdown_to_html(
     parser::Options::default(),
     html::Options::default(),
-    definition_list_parser_extension(),
+    definition_list_parser_extension(DefinitionListParserOptions::default()),
     definition_list_html_renderer_extension(),
 );
 let mut output = String::new();
@@ -81,12 +82,13 @@ use rushdown::{
 };
 use rushdown_definition_list::{
     definition_list_html_renderer_extension, definition_list_parser_extension, is_in_tight_list,
+    DefinitionListParserOptions,
 };
 
 let markdown_to_html = new_markdown_to_html(
     parser::Options::default(),
     html::Options::default(),
-    definition_list_parser_extension(),
+    definition_list_parser_extension(DefinitionListParserOptions::default()),
     definition_list_html_renderer_extension()
       .and(html::paragraph_renderer(html::ParagraphRendererOptions {
         is_in_tight_block: Some(is_in_tight_list), // must use `is_in_tight_list` to avoid wrapping paragraphs in tight definition descriptions with <p> tags.
